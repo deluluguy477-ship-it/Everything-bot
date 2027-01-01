@@ -1,0 +1,9 @@
+{
+  "geode": "5.10.1",
+  "gd": { "android": "2.2081", "ios": "2.2081" },
+  "id": "me.everythingbot",
+  "name": "Everything Bot",
+  "version": "v1.3.0",
+  "developer": "me",
+  "description": "Record and replay your inputs. Runs that use it are not saved as progress."
+}
