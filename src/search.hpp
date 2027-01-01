@@ -16,16 +16,15 @@ struct Search {
             auto& n = stack.back();
             toggles.resize(n.size);
             int last = toggles.empty() ? 0 : toggles.back();
-            int offset = n.tries / 2;
-            bool tap = n.tries % 2;
+            int offset = n.tries / 3;
+            int kind = n.tries % 3; // flip, short tap, long hold
             int t = n.death - offset;
             n.tries++;
             if (offset >= window || t <= last) { stack.pop_back(); continue; }
             toggles.push_back(t);
-            if (tap) toggles.push_back(t + 2);
+            if (kind) toggles.push_back(t + (kind == 1 ? 2 : 24));
             return true;
         }
         return false;
     }
 };
-
