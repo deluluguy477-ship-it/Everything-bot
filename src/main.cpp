@@ -303,7 +303,7 @@ class $modify(GJBaseGameLayer) {
 };
 
 class $modify(PlayLayer) {
-    bool init(GJGameLevel* level, bool useReplay, bool dontCreateObjects) {
+    bool init(GJGameLevel* level, bool dontCreateObjects) {
         s_mode = Mode::Off;
         s_used = false;
         s_next = 0;
@@ -314,7 +314,7 @@ class $modify(PlayLayer) {
         s_speed = 1.f;
         s_frameMode = s_noclip = false;
         load(level);
-        if (!PlayLayer::init(level, useReplay, dontCreateObjects)) return false;
+        if (!PlayLayer::init(level, dontCreateObjects)) return false;
         this->addChild(BotOverlay::create(), 1000);
         return true;
     }
