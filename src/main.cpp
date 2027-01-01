@@ -51,13 +51,13 @@ static auto macroPath(GJGameLevel* level) {
         level->m_levelID.value(), static_cast<int>(level->m_levelType));
 }
 static void save(GJGameLevel* level) {
-    std::ofstream out(macroPath(level));
+    std::ofstream out(macroPath(level).string());
     for (auto& i : s_inputs)
         out << i.tick << ' ' << i.down << ' ' << i.button << ' ' << i.p1 << '\n';
 }
 static void load(GJGameLevel* level) {
     s_inputs.clear();
-    std::ifstream in(macroPath(level));
+    std::ifstream in(macroPath(level).string());
     Input i;
     while (in >> i.tick >> i.down >> i.button >> i.p1) s_inputs.push_back(i);
 }
@@ -329,7 +329,7 @@ class $modify(GJBaseGameLayer) {
 };
 
 class $modify(PlayLayer) {
-    bool init(GJGameLevel* level, bool useReplay, bool dontCreateObjects) {
+    void setupHasCompleted() {
         s_mode = Mode::Off;
         s_used = false;
         s_next = 0;
@@ -338,10 +338,9 @@ class $modify(PlayLayer) {
         s_speed = 1.f;
         s_frameMode = s_noclip = s_held = false;
         s_analyzer.results.clear();
-        load(level);
-        if (!PlayLayer::init(level, useReplay, dontCreateObjects)) return false;
+        load(m_level);
+        PlayLayer::setupHasCompleted();
         this->addChild(BotOverlay::create(), 1000);
-        return true;
     }
 
     void resetLevel() {
