@@ -1,12 +1,9 @@
 {
-  "geode": "6.2.1",
-  "gd": {
-    "android": "2.2091",
-    "ios": "2.2091"
-  },
+  "geode": "6.0.0",
+  "gd": { "android": "2.2091", "ios": "2.2091" },
   "id": "me.everythingbot",
   "name": "Everything Bot",
-  "version": "v1.4.1",
+  "version": "v2.0.0",
   "developer": "me",
-  "description": "Record and replay inputs with a glass-inspired overlay and input-gap telemetry. Experimental; bot-assisted runs do not count as normal progress."
+  "description": "Record and replay your inputs. Runs that use it are not saved as progress."
 }
