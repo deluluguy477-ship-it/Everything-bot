@@ -3,12 +3,13 @@
 #include <Geode/modify/PlayLayer.hpp>
 #include <Geode/modify/CCScheduler.hpp>
 #include <fstream>
+#include <sstream>
 
 #include "search.hpp"
 
 using namespace geode::prelude;
 
-struct Input { int tick; bool down; int button; bool p1; };
+struct Input { int tick; bool down; int button; bool p1; int frame = 0; };
 enum class Mode { Off, Record, Play, Auto };
 
 static Mode s_mode = Mode::Off;
@@ -22,6 +23,12 @@ static int s_steps = 0;
 static Search s_search;
 static bool s_restart = false;
 static int s_attempts = 0;
+// Render/update-frame telemetry for the input-window display. This is not an
+// Antic-compatible hitbox-window solver; it measures spacing between recorded
+// input transitions using the game's update callback as the frame clock.
+static int s_frameCounter = 0;
+static int s_lastInputFrame = -1;
+static int s_lastWindowFrames = -1;
 
 static bool replaying() { return s_mode == Mode::Play || s_mode == Mode::Auto; }
 
@@ -39,13 +46,22 @@ static auto macroPath(GJGameLevel* level) {
 static void save(GJGameLevel* level) {
     std::ofstream out(macroPath(level));
     for (auto& i : s_inputs)
-        out << i.tick << ' ' << i.down << ' ' << i.button << ' ' << i.p1 << '\n';
+        out << i.tick << ' ' << i.down << ' ' << i.button << ' ' << i.p1 << ' ' << i.frame << '\n';
 }
 static void load(GJGameLevel* level) {
     s_inputs.clear();
     std::ifstream in(macroPath(level));
-    Input i;
-    while (in >> i.tick >> i.down >> i.button >> i.p1) s_inputs.push_back(i);
+    std::string line;
+    while (std::getline(in, line)) {
+        if (line.empty()) continue;
+        std::istringstream row(line);
+        Input i{};
+        if (!(row >> i.tick >> i.down >> i.button >> i.p1)) continue;
+        // Older recordings have four columns; newer ones also store the
+        // update-frame index used by the input-gap telemetry.
+        if (!(row >> i.frame)) i.frame = 0;
+        s_inputs.push_back(i);
+    }
 }
 
 class BotOverlay : public CCLayer {
@@ -61,18 +77,22 @@ class BotOverlay : public CCLayer {
     static void box(CCDrawNode* d, CCRect r, ccColor4F fill) {
         CCPoint v[4] = {{r.getMinX(), r.getMinY()}, {r.getMaxX(), r.getMinY()},
                         {r.getMaxX(), r.getMaxY()}, {r.getMinX(), r.getMaxY()}};
-        d->drawPolygon(v, 4, fill, 1.f, {1.f, .5f, 0.f, 1.f});
+        // Layered translucent shapes create a lightweight glass-like surface.
+        d->drawPolygon(v, 4, fill, 1.f, {.68f, .88f, 1.f, .72f});
     }
     void label(CCNode* parent, char const* text, CCPoint pos, float scale) {
         auto l = CCLabelBMFont::create(text, "bigFont.fnt");
         l->setScale(scale);
         l->setPosition(pos);
-        l->setColor({255, 140, 0});
-        parent->addChild(l, 1);
+        l->setColor({222, 241, 255});
+        parent->addChild(l, 2);
     }
     void button(CCDrawNode* bg, char const* text, float x, float y, float w, std::function<void()> fn) {
         CCRect r{x, y, w, 30.f};
-        box(bg, r, {.12f, .12f, .12f, 1.f});
+        box(bg, r, {.22f, .34f, .43f, .30f});
+        // A narrow upper highlight gives each control a glass edge.
+        CCPoint hi[2] = {{x + 5.f, y + 27.f}, {x + w - 5.f, y + 27.f}};
+        bg->drawSegment(hi[0], hi[1], 1.f, {.82f, .94f, 1.f, .42f});
         label(m_panel, text, {x + w / 2, y + 15.f}, .4f);
         m_buttons.push_back({r, fn});
     }
@@ -80,6 +100,8 @@ class BotOverlay : public CCLayer {
         auto pl = PlayLayer::get();
         s_mode = Mode::Record;
         s_inputs.clear();
+        s_lastInputFrame = s_lastWindowFrames = -1;
+        s_frameCounter = 0;
         s_used = true;
         pl->resetLevelFromStart();
     }
@@ -87,6 +109,9 @@ class BotOverlay : public CCLayer {
         auto pl = PlayLayer::get();
         if (s_mode == Mode::Record) save(pl->m_level);
         load(pl->m_level);
+        s_next = 0;
+        s_lastInputFrame = s_lastWindowFrames = -1;
+        s_frameCounter = 0;
         s_mode = Mode::Play;
         s_used = true;
         pl->resetLevelFromStart();
@@ -99,6 +124,8 @@ class BotOverlay : public CCLayer {
         }
         s_search.reset();
         s_inputs.clear();
+        s_frameCounter = 0;
+        s_lastInputFrame = s_lastWindowFrames = -1;
         s_attempts = 0;
         s_noclip = s_frameMode = false;
         s_mode = Mode::Auto;
@@ -128,7 +155,11 @@ public:
         this->addChild(m_panel);
         auto bg = CCDrawNode::create();
         m_panel->addChild(bg);
-        box(bg, {0.f, 0.f, 220.f, 236.f}, {0.f, 0.f, 0.f, .9f});
+        box(bg, {0.f, 0.f, 220.f, 236.f}, {.035f, .075f, .11f, .78f});
+        // Inner pane and header sheen make the panel read as layered glass.
+        box(bg, {4.f, 4.f, 212.f, 228.f}, {.20f, .36f, .48f, .08f});
+        CCPoint headerLine[2] = {{12.f, 207.f}, {208.f, 207.f}};
+        bg->drawSegment(headerLine[0], headerLine[1], 1.2f, {.72f, .91f, 1.f, .55f});
         label(m_panel, "EVERYTHING BOT", {110.f, 221.f}, .5f);
         button(bg, "Auto Pathfind", 10, 176, 200, [] { autoPlay(); });
 
@@ -159,16 +190,20 @@ public:
         m_panel->addChild(m_status, 1);
 
         m_bubble = CCDrawNode::create();
-        m_bubble->drawDot({0, 0}, 20.f, {1.f, .5f, 0.f, 1.f});
-        m_bubble->drawDot({0, 0}, 17.f, {0.f, 0.f, 0.f, 1.f});
+        m_bubble->drawDot({0, 0}, 22.f, {.55f, .82f, 1.f, .18f});
+        m_bubble->drawDot({0, 0}, 19.f, {.18f, .34f, .46f, .78f});
+        m_bubble->drawDot({0, 0}, 16.f, {.055f, .12f, .17f, .88f});
+        m_bubble->drawSegment({-11.f, 10.f}, {10.f, 10.f}, 1.f, {.9f, .97f, 1.f, .72f});
         label(m_bubble, "BOT", {0, 0}, .35f);
         m_bubble->setPosition({30.f, win.height / 2});
         this->addChild(m_bubble, 2);
 
-        m_frames = CCLabelBMFont::create("Frame: 0", "bigFont.fnt");
+        // This value is level progress, not a frame count. Keep the label honest;
+        // the requested Antic/NaN-style frame-window analyzer is a separate feature.
+        m_frames = CCLabelBMFont::create("Progress: 0%", "bigFont.fnt");
         m_frames->setPosition({win.width / 2, win.height - 28.f});
         m_frames->setScale(.4f);
-        m_frames->setColor({255, 140, 0});
+        m_frames->setColor({205, 235, 255});
         this->addChild(m_frames, 1);
 
         this->setTouchEnabled(true);
@@ -182,12 +217,12 @@ public:
             s_restart = false;
             if (s_mode == Mode::Auto) pl->resetLevelFromStart();
         }
-        m_frames->setString(fmt::format("Frame: {}",
-            static_cast<int>(pl->m_gameState.m_currentProgress)).c_str());
+        auto gap = s_lastWindowFrames < 0 ? std::string("--") : fmt::format("{}f", s_lastWindowFrames);
+        m_frames->setString(fmt::format("INPUT GAP: {}", gap).c_str());
         char const* mode = s_mode == Mode::Record ? "REC" : s_mode == Mode::Play ? "PLAY" : s_mode == Mode::Auto ? "AUTO" : "OFF";
-        m_status->setString(fmt::format("{} | {:.1f}x | try {} | {} inputs{}{}", mode, s_speed,
-            s_attempts, s_inputs.size(),
-            s_frameMode ? " | FROZEN" : "", s_noclip ? " | NOCLIP" : "").c_str());
+        m_status->setString(fmt::format("{}  |  SPEED {:.1f}x  |  TRY {}  |  {} INPUTS{}{}",
+            mode, s_speed, s_attempts, s_inputs.size(),
+            s_frameMode ? "  |  FROZEN" : "", s_noclip ? "  |  NOCLIP" : "").c_str());
     }
     void registerWithTouchDispatcher() override {
         CCDirector::get()->getTouchDispatcher()->addTargetedDelegate(this, -600, true);
@@ -229,11 +264,13 @@ class $modify(CCScheduler) {
 
 class $modify(GJBaseGameLayer) {
     void update(float dt) {
-        if (s_frameMode && static_cast<GJBaseGameLayer*>(PlayLayer::get()) == this) {
+        bool isPlayLayer = static_cast<GJBaseGameLayer*>(PlayLayer::get()) == this;
+        if (s_frameMode && isPlayLayer) {
             if (s_steps <= 0) return;
             s_steps--;
             dt = 1.f / 240.f;
         }
+        if (isPlayLayer) ++s_frameCounter;
         GJBaseGameLayer::update(dt);
     }
 
@@ -241,8 +278,11 @@ class $modify(GJBaseGameLayer) {
         auto pl = PlayLayer::get();
         if (static_cast<GJBaseGameLayer*>(pl) == this) {
             if (replaying() && !s_injecting) return; // ignore taps
-            if (s_mode == Mode::Record)
-                s_inputs.push_back({static_cast<int>(m_gameState.m_currentProgress), down, button, p1});
+            if (s_mode == Mode::Record) {
+                if (s_lastInputFrame >= 0) s_lastWindowFrames = s_frameCounter - s_lastInputFrame;
+                s_lastInputFrame = s_frameCounter;
+                s_inputs.push_back({static_cast<int>(m_gameState.m_currentProgress), down, button, p1, s_frameCounter});
+            }
         }
         GJBaseGameLayer::handleButton(down, button, p1);
     }
@@ -267,6 +307,8 @@ class $modify(PlayLayer) {
         s_mode = Mode::Off;
         s_used = false;
         s_next = 0;
+        s_frameCounter = 0;
+        s_lastInputFrame = s_lastWindowFrames = -1;
         s_steps = 0;
         s_restart = false;
         s_speed = 1.f;
@@ -284,6 +326,8 @@ class $modify(PlayLayer) {
         if (s_mode == Mode::Record)
             std::erase_if(s_inputs, [now](Input const& i) { return i.tick >= now; });
         s_next = 0;
+        s_frameCounter = 0;
+        s_lastInputFrame = s_lastWindowFrames = -1;
         while (s_next < s_inputs.size() && s_inputs[s_next].tick < now) s_next++;
         s_used = cheating();
         if (replaying()) { // start with the button released
@@ -303,7 +347,7 @@ class $modify(PlayLayer) {
                 s_inputs.clear();
                 bool down = false;
                 for (int t : s_search.toggles)
-                    s_inputs.push_back({t, down = !down, 1, true});
+                    s_inputs.push_back({t, down = !down, 1, true, 0});
                 s_restart = true;
                 return;
             }
@@ -327,6 +371,10 @@ class $modify(PlayLayer) {
         if (s_mode == Mode::Record) save(m_level);
         s_mode = Mode::Off;
         s_speed = 1.f;
+        s_frameMode = false;
+        s_steps = 0;
+        s_frameCounter = 0;
+        s_lastInputFrame = s_lastWindowFrames = -1;
         setPitch(1.f);
         PlayLayer::onQuit();
     }
